@@ -1,0 +1,1052 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>会议纪要工具（纯浏览器版）</title>
+<!-- React + ReactDOM -->
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<!-- htm：无需 Babel 转译的 JSX 替代方案，file:// 下可靠工作 -->
+<script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+<!-- docx：浏览器端生成 Word -->
+<script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
+<!-- jsPDF：浏览器端生成 PDF -->
+<script src="https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<!-- ExcelJS：浏览器端生成 Excel -->
+<script src="https://unpkg.com/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<style>
+:root {
+  --bg: #f5f7fa; --panel: #ffffff; --border: #e4e7ed; --text: #1f2329;
+  --muted: #8a9099; --primary: #3370ff; --warn: #f5a623;
+  --danger: #e34d59; --success: #00b42a; --key: #fff7e6;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--bg); color: var(--text); font-size: 14px;
+}
+.app { display: flex; flex-direction: column; min-height: 100vh; }
+.app-header {
+  background: var(--panel); border-bottom: 1px solid var(--border);
+  padding: 12px 24px; display: flex; align-items: center; gap: 32px;
+}
+.app-header h1 { font-size: 18px; }
+.tabs { display: flex; gap: 4px; }
+.tab {
+  padding: 8px 16px; border: none; background: transparent; cursor: pointer;
+  font-size: 14px; color: var(--muted); border-radius: 6px;
+}
+.tab:hover { background: var(--bg); }
+.tab.active { background: var(--primary); color: #fff; }
+.tab .badge {
+  background: rgba(255,255,255,.3); padding: 0 6px; border-radius: 10px;
+  font-size: 11px; margin-left: 4px;
+}
+.tab:not(.active) .badge { background: var(--bg); color: var(--muted); }
+.app-main { flex: 1; padding: 24px; overflow: auto; }
+.app-footer {
+  border-top: 1px solid var(--border); padding: 8px 24px;
+  font-size: 12px; color: var(--muted); background: var(--panel); text-align: center;
+}
+.btn {
+  padding: 8px 16px; border: 1px solid var(--border); background: var(--panel);
+  border-radius: 6px; cursor: pointer; font-size: 14px; color: var(--text);
+  transition: all .15s;
+}
+.btn:hover { border-color: var(--primary); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn.warn { background: var(--warn); border-color: var(--warn); color: #fff; }
+.btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn.primary:hover, .btn.warn:hover, .btn.danger:hover { opacity: .9; border-color: transparent; }
+.empty-hint { color: var(--muted); text-align: center; padding: 48px 16px; font-size: 14px; }
+.billing-hint { color: var(--muted); font-size: 12px; margin-left: 8px; }
+.error-msg { color: var(--danger); padding: 8px 12px; background: #fef0f0; border-radius: 6px; margin: 8px 0; white-space: pre-wrap; }
+
+/* 录音面板 */
+.recorder-panel { background: var(--panel); border-radius: 8px; padding: 20px; max-width: 900px; margin: 0 auto; }
+.recorder-header { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+.title-input {
+  flex: 1; padding: 8px 12px; border: 1px solid var(--border);
+  border-radius: 6px; font-size: 15px;
+}
+.title-input:focus { outline: none; border-color: var(--primary); }
+.status-badge { padding: 4px 12px; border-radius: 12px; font-size: 12px; background: var(--bg); }
+.status-badge[data-status="recording"] { background: #fef0f0; color: var(--danger); }
+.status-badge[data-status="paused"] { background: #fff7e6; color: var(--warn); }
+.status-badge[data-status="ended"] { background: #f0f9eb; color: var(--success); }
+.browser-hint {
+  background: #f0f9eb; color: var(--success); padding: 8px 12px;
+  border-radius: 6px; font-size: 12px; margin-bottom: 12px;
+}
+.control-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.recorder-stats { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-bottom: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
+.draft-msg { color: var(--success); font-size: 12px; margin-bottom: 8px; }
+
+/* 字幕视图 */
+.subtitle-view { max-height: 50vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; padding: 12px; background: var(--bg); }
+.subtitle-empty { color: var(--muted); text-align: center; padding: 32px; }
+.subtitle-item { padding: 8px 10px; margin-bottom: 6px; border-radius: 4px; background: var(--panel); border-left: 3px solid transparent; cursor: pointer; }
+.subtitle-item:hover { border-left-color: var(--primary); }
+.subtitle-item.key { background: var(--key); border-left-color: var(--warn); }
+.subtitle-meta { font-size: 11px; color: var(--muted); margin-bottom: 4px; display: flex; gap: 8px; align-items: center; }
+.subtitle-speaker { font-weight: 500; color: var(--primary); }
+.subtitle-time { font-family: monospace; }
+.subtitle-key-tag { color: var(--warn); font-weight: 500; }
+.subtitle-text { font-size: 14px; line-height: 1.5; }
+.subtitle-partial { color: var(--muted); font-style: italic; padding: 6px 10px; font-size: 13px; }
+
+/* 纪要面板 */
+.minutes-panel { background: var(--panel); border-radius: 8px; padding: 20px; max-width: 900px; margin: 0 auto; }
+.minutes-header h2 { font-size: 18px; margin-bottom: 4px; }
+.minutes-meta { font-size: 12px; color: var(--muted); margin-bottom: 16px; }
+.action-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.minutes-form { display: flex; flex-direction: column; gap: 20px; margin-top: 16px; }
+.minutes-form section h3 { font-size: 15px; margin-bottom: 8px; border-left: 3px solid var(--primary); padding-left: 8px; }
+.minutes-form textarea, .minutes-form input {
+  width: 100%; padding: 8px; border: 1px solid var(--border);
+  border-radius: 4px; font-family: inherit; font-size: 13px;
+}
+.minutes-form textarea:focus, .minutes-form input:focus { outline: none; border-color: var(--primary); }
+.topic-item { margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; }
+.topic-item input { font-weight: 500; }
+.action-table { width: 100%; border-collapse: collapse; }
+.action-table th, .action-table td { border: 1px solid var(--border); padding: 4px; text-align: left; }
+.action-table th { background: var(--bg); font-weight: 500; font-size: 13px; }
+.action-table input { border: none; padding: 6px; width: 100%; background: transparent; outline: none; }
+.action-table input:focus { background: var(--bg); }
+
+/* 上传面板 */
+.upload-panel { background: var(--panel); border-radius: 8px; padding: 20px; max-width: 700px; margin: 0 auto; }
+.upload-header h2 { font-size: 18px; margin-bottom: 8px; }
+.upload-desc { color: var(--muted); font-size: 13px; line-height: 1.6; margin-bottom: 20px; }
+.upload-section { margin-bottom: 20px; padding: 16px; background: var(--bg); border-radius: 8px; }
+.upload-section h3 { font-size: 14px; margin-bottom: 6px; }
+.section-desc { font-size: 12px; color: var(--muted); line-height: 1.6; margin-bottom: 10px; }
+.section-desc code { background: var(--panel); padding: 2px 6px; border-radius: 3px; font-size: 11px; border: 1px solid var(--border); }
+.backend-hint {
+  background: #fff7e6; color: var(--warn); padding: 10px 12px;
+  border-radius: 6px; font-size: 12px; line-height: 1.6;
+}
+.upload-msg { padding: 8px 12px; border-radius: 4px; font-size: 13px; background: var(--bg); display: inline-block; margin-left: 12px; }
+.upload-msg.success { background: #f0f9eb; color: var(--success); }
+.upload-tips { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
+.upload-tips h4 { font-size: 13px; margin-bottom: 6px; }
+.upload-tips ul { margin-left: 20px; font-size: 12px; color: var(--muted); line-height: 1.8; }
+
+/* Key 对话框 */
+.key-dialog {
+  position: fixed; inset: 0; background: rgba(0,0,0,.4);
+  display: flex; align-items: center; justify-content: center; z-index: 100;
+}
+.key-dialog-content {
+  background: var(--panel); padding: 24px; border-radius: 8px;
+  width: 460px; max-width: 90vw;
+}
+.key-dialog-content h3 { font-size: 16px; margin-bottom: 8px; }
+.key-desc { font-size: 12px; color: var(--muted); line-height: 1.6; margin-bottom: 8px; }
+.key-desc a { color: var(--primary); }
+.key-note { font-size: 11px; color: var(--muted); margin-top: 12px; line-height: 1.5; }
+
+/* 加载/错误提示 */
+#loading {
+  position: fixed; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 12px;
+  font-size: 14px; color: #8a9099; background: #f5f7fa;
+}
+#loading .spinner {
+  width: 32px; height: 32px; border: 3px solid #e4e7ed;
+  border-top-color: #3370ff; border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+#loading .err { color: #e34d59; max-width: 500px; text-align: center; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div id="loading">
+  <div class="spinner"></div>
+  <div>正在加载会议纪要工具…</div>
+  <div class="err" id="loadErr"></div>
+</div>
+<div id="root"></div>
+
+<script>
+// 全局错误捕获，显示在加载提示中
+window.onerror = function(msg, src, line, col, err) {
+  var e = document.getElementById('loadErr');
+  if (e) e.textContent = '加载失败：' + msg + '\n请确保网络可用（首次需联网加载CDN库）';
+};
+// 检测关键库是否加载
+function checkLibs() {
+  var missing = [];
+  if (!window.React) missing.push('React');
+  if (!window.ReactDOM) missing.push('ReactDOM');
+  if (!window.htm) missing.push('htm');
+  if (!window.docx) missing.push('docx');
+  if (!window.jspdf) missing.push('jsPDF');
+  if (!window.ExcelJS) missing.push('ExcelJS');
+  if (missing.length) {
+    var e = document.getElementById('loadErr');
+    if (e) e.textContent = 'CDN 库加载失败：' + missing.join('、') + '\n请检查网络连接后刷新页面';
+    return false;
+  }
+  return true;
+}
+</script>
+
+<script>
+// htm 绑定：用模板字符串替代 JSX，无需 Babel 转译
+const html = htm.bind(React.createElement);
+const { useState, useRef, useCallback, useEffect } = React;
+
+// ============== 常量 ==============
+const DRAFT_KEY = 'meeting_draft';
+const DOUBAO_KEY_STORAGE = 'doubao_api_key';
+const DOUBAO_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3';
+const DOUBAO_MODEL = 'doubao-seed-2-1-pro-260628';
+const SPEAKER_LABELS = ['A','B','C','D','E','F','G','H'];
+
+// ============== Store（轻量状态管理） ==============
+let storeState = {
+  title: '会议 ' + new Date().toLocaleString('zh-CN', { hour12: false }),
+  startedAt: 0,
+  status: 'idle',
+  currentSpeaker: '发言人A',
+  speakerCounter: 0,
+  segments: [],
+  partialText: '',
+  minutes: null,
+  generating: false,
+};
+const listeners = new Set();
+function setStore(patch) {
+  if (typeof patch === 'function') patch = patch(storeState);
+  storeState = Object.assign({}, storeState, patch);
+  listeners.forEach(function(l) { l(storeState); });
+}
+function useStore(selector) {
+  const [state, setState] = useState(function() { return selector(storeState); });
+  useEffect(function() {
+    var l = function(s) { setState(selector(s)); };
+    listeners.add(l);
+    return function() { listeners.delete(l); };
+  }, []);
+  return state;
+}
+
+// ============== Store Actions ==============
+function setTitle(t) { setStore({ title: t }); }
+function startRecording() {
+  setStore({
+    status: 'recording', startedAt: Date.now(),
+    segments: [], partialText: '', currentSpeaker: '发言人A',
+    speakerCounter: 0, minutes: null,
+  });
+}
+function pauseRecording() { setStore({ status: 'paused' }); }
+function resumeRecording() { setStore({ status: 'recording' }); }
+function endRecording() { setStore({ status: 'ended', partialText: '' }); }
+function switchSpeaker() {
+  var next = storeState.speakerCounter + 1;
+  var label = '发言人' + SPEAKER_LABELS[next % SPEAKER_LABELS.length];
+  setStore({ speakerCounter: next, currentSpeaker: label });
+}
+function setPartial(text) { setStore({ partialText: text }); }
+function appendFinal(text, startMs, endMs) {
+  var seg = {
+    id: 'seg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+    speaker: storeState.currentSpeaker, text: text, startMs: startMs, endMs: endMs,
+    isKeyPoint: false, final: true,
+  };
+  setStore(function(s) { return { segments: s.segments.concat([seg]), partialText: '' }; });
+}
+function toggleKeyPoint(id) {
+  setStore(function(s) {
+    return { segments: s.segments.map(function(seg) {
+      return seg.id === id ? Object.assign({}, seg, { isKeyPoint: !seg.isKeyPoint }) : seg;
+    })};
+  });
+}
+function markLastKeyPoint() {
+  var segs = storeState.segments;
+  if (!segs.length) return;
+  var last = segs[segs.length - 1];
+  toggleKeyPoint(last.id);
+}
+function saveDraft() {
+  var s = storeState;
+  localStorage.setItem(DRAFT_KEY, JSON.stringify({
+    title: s.title, startedAt: s.startedAt, segments: s.segments,
+    currentSpeaker: s.currentSpeaker, speakerCounter: s.speakerCounter, savedAt: Date.now()
+  }));
+}
+function loadDraft() {
+  var raw = localStorage.getItem(DRAFT_KEY);
+  if (!raw) return false;
+  try {
+    var d = JSON.parse(raw);
+    setStore({
+      title: d.title || '草稿', startedAt: d.startedAt || 0,
+      segments: d.segments || [], currentSpeaker: d.currentSpeaker || '发言人A',
+      speakerCounter: d.speakerCounter || 0, status: 'paused', minutes: null,
+    });
+    return true;
+  } catch(e) { return false; }
+}
+function setMinutes(m) { setStore({ minutes: m }); }
+function setGenerating(g) { setStore({ generating: g }); }
+function updateMinutes(m) {
+  setStore(function(s) { return { minutes: s.minutes ? Object.assign({}, s.minutes, m) : s.minutes }; });
+}
+function toRecord() {
+  var s = storeState;
+  var speakers = [];
+  s.segments.forEach(function(seg) { if (speakers.indexOf(seg.speaker) === -1) speakers.push(seg.speaker); });
+  var durationMs = s.segments.length ? s.segments[s.segments.length - 1].endMs : 0;
+  return { title: s.title, startedAt: s.startedAt, durationMs: durationMs, segments: s.segments, speakers: speakers };
+}
+
+// ============== 豆包 API ==============
+function getDoubaoKey() { return localStorage.getItem(DOUBAO_KEY_STORAGE) || ''; }
+function setDoubaoKey(key) { localStorage.setItem(DOUBAO_KEY_STORAGE, key); }
+
+async function generateMinutes(record) {
+  var apiKey = getDoubaoKey();
+  if (!apiKey) throw new Error('未配置豆包 API Key');
+
+  var transcript = record.segments.map(function(s) {
+    var mm = Math.floor(s.startMs / 60000).toString().padStart(2, '0');
+    var ss = Math.floor((s.startMs % 60000) / 1000).toString().padStart(2, '0');
+    var tag = s.isKeyPoint ? '[重点] ' : '';
+    return '[' + mm + ':' + ss + '] ' + s.speaker + ': ' + tag + s.text;
+  }).join('\n');
+
+  var prompt = '你是一名专业的会议纪要秘书。根据下方会议转写文本，生成结构化会议纪要。\n' +
+    '要求：\n1. summary：3-5 句话概括会议主旨与核心结论。\n' +
+    '2. topics：列出讨论的每个议题，给出 title 与 detail。\n' +
+    '3. decisions：列出会议上达成的决议。\n' +
+    '4. actionItems：提取所有待办事项，含 task/owner/deadline。\n' +
+    '5. attendees：从文本中识别参会发言人。\n' +
+    '6. 严格基于文本，不编造。输出合法 JSON，不含 markdown 标记。\n\n' +
+    '会议标题: ' + record.title + '\n' +
+    '发言人: ' + record.speakers.join('、') + '\n\n' +
+    '会议转写文本:\n' + transcript + '\n\n' +
+    '输出 JSON 结构:\n' +
+    '{"summary":"string","topics":[{"title":"string","detail":"string"}],"decisions":["string"],"actionItems":[{"task":"string","owner":"string","deadline":"string"}],"attendees":["string"]}';
+
+  var resp = await fetch(DOUBAO_BASE_URL + '/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
+    body: JSON.stringify({
+      model: DOUBAO_MODEL,
+      messages: [
+        { role: 'system', content: '你是专业的会议纪要助手，只输出 JSON。' },
+        { role: 'user', content: prompt },
+      ],
+      response_format: { type: 'json_object' },
+      temperature: 0.3,
+    }),
+  });
+
+  if (!resp.ok) {
+    var errText = await resp.text();
+    var status = String(resp.status);
+    if (status.startsWith('4') || resp.status === 0) {
+      throw new Error('豆包调用失败(' + resp.status + ')：' + errText +
+        '\n\n可能原因：\n1. API Key 错误\n2. CORS 限制（豆包API不允许浏览器直连）\n若遇CORS，需用支持浏览器的LLM或部署轻量代理');
+    }
+    throw new Error('豆包调用失败 ' + resp.status + ': ' + errText);
+  }
+
+  var data = await resp.json();
+  var content = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+  var parsed;
+  try { parsed = JSON.parse(content); }
+  catch(e) {
+    var match = content.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error('豆包返回内容无法解析为 JSON');
+    parsed = JSON.parse(match[0]);
+  }
+  return {
+    summary: parsed.summary || '',
+    topics: Array.isArray(parsed.topics) ? parsed.topics : [],
+    decisions: Array.isArray(parsed.decisions) ? parsed.decisions : [],
+    actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems : [],
+    attendees: Array.isArray(parsed.attendees) ? parsed.attendees : record.speakers,
+  };
+}
+
+// ============== 导出工具函数 ==============
+function fmtTime(ms) {
+  var totalSec = Math.floor(ms / 1000);
+  var h = Math.floor(totalSec / 3600);
+  var m = Math.floor((totalSec % 3600) / 60);
+  var s = totalSec % 60;
+  return h > 0 ? h + ':' + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0')
+               : m + ':' + String(s).padStart(2,'0');
+}
+function fmtDate(epoch) { return new Date(epoch).toLocaleString('zh-CN', { hour12: false }); }
+function downloadBlob(blob, filename) {
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// ============== 导出 Word ==============
+async function exportWord(record, minutes) {
+  var D = window.docx;
+  var children = [];
+  children.push(new D.Paragraph({ text: record.title, heading: D.HeadingLevel.TITLE, alignment: D.AlignmentType.CENTER }));
+  children.push(new D.Paragraph({
+    children: [new D.TextRun({ text: '时间：' + fmtDate(record.startedAt) + '    时长：' + fmtTime(record.durationMs) })],
+    alignment: D.AlignmentType.CENTER,
+  }));
+  children.push(new D.Paragraph({ text: '' }));
+  children.push(new D.Paragraph({ text: '一、会议摘要', heading: D.HeadingLevel.HEADING_1 }));
+  children.push(new D.Paragraph({ text: minutes.summary }));
+  if (minutes.topics.length) {
+    children.push(new D.Paragraph({ text: '二、议题与结论', heading: D.HeadingLevel.HEADING_1 }));
+    minutes.topics.forEach(function(t, i) {
+      children.push(new D.Paragraph({ text: (i+1) + '. ' + t.title, heading: D.HeadingLevel.HEADING_2 }));
+      children.push(new D.Paragraph({ text: t.detail }));
+    });
+  }
+  if (minutes.decisions.length) {
+    children.push(new D.Paragraph({ text: '三、决议', heading: D.HeadingLevel.HEADING_1 }));
+    minutes.decisions.forEach(function(d) { children.push(new D.Paragraph({ text: '• ' + d })); });
+  }
+  if (minutes.actionItems.length) {
+    children.push(new D.Paragraph({ text: '四、待办清单', heading: D.HeadingLevel.HEADING_1 }));
+    var rows = [
+      new D.TableRow({ children: ['任务','负责人','截止时间'].map(function(h) {
+        return new D.TableCell({ children: [new D.Paragraph({ children: [new D.TextRun({ text: h, bold: true })] })] });
+      }) }),
+    ].concat(minutes.actionItems.map(function(a) {
+      return new D.TableRow({ children: [a.task, a.owner, a.deadline || ''].map(function(v) {
+        return new D.TableCell({ children: [new D.Paragraph(v)] });
+      }) });
+    }));
+    children.push(new D.Table({ rows: rows, width: { size: 100, type: D.WidthType.PERCENTAGE } }));
+  }
+  children.push(new D.Paragraph({ text: '五、原始文稿', heading: D.HeadingLevel.HEADING_1 }));
+  record.segments.forEach(function(s) {
+    var tag = s.isKeyPoint ? '[重点] ' : '';
+    children.push(new D.Paragraph({
+      children: [
+        new D.TextRun({ text: '[' + fmtTime(s.startMs) + '] ', bold: true }),
+        new D.TextRun({ text: s.speaker + '：', bold: true }),
+        new D.TextRun({ text: tag + s.text }),
+      ],
+    }));
+  });
+  var doc = new D.Document({ sections: [{ children: children }] });
+  var blob = new Blob([await D.Packer.toBlob(doc)], {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  downloadBlob(blob, record.title + '.docx');
+}
+
+// ============== 导出 PDF ==============
+async function exportPdf(record, minutes) {
+  var doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' });
+  var pageW = doc.internal.pageSize.getWidth();
+  var pageH = doc.internal.pageSize.getHeight();
+  var margin = 40; var y = margin;
+  function ensure(h) { if (y + h > pageH - margin) { doc.addPage(); y = margin; } }
+  function write(text, size, bold) {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(size);
+    var lines = doc.splitTextToSize(text, pageW - margin * 2);
+    lines.forEach(function(line) { ensure(size + 4); doc.text(line, margin, y); y += size + 4; });
+  }
+  write(record.title, 18, true); y += 4;
+  write('时间：' + fmtDate(record.startedAt) + '    时长：' + fmtTime(record.durationMs), 9); y += 10;
+  write('一、会议摘要', 14, true); write(minutes.summary, 11); y += 8;
+  if (minutes.topics.length) {
+    write('二、议题与结论', 14, true);
+    minutes.topics.forEach(function(t, i) {
+      write((i+1) + '. ' + t.title, 12, true); write(t.detail, 11);
+    }); y += 8;
+  }
+  if (minutes.decisions.length) {
+    write('三、决议', 14, true);
+    minutes.decisions.forEach(function(d) { write('• ' + d, 11); }); y += 8;
+  }
+  if (minutes.actionItems.length) {
+    write('四、待办清单', 14, true);
+    minutes.actionItems.forEach(function(a, i) {
+      write((i+1) + '. ' + a.task, 11, true);
+      write('   负责人：' + a.owner + '    截止：' + (a.deadline || '未定'), 10);
+    }); y += 8;
+  }
+  doc.addPage(); y = margin;
+  write('五、原始文稿', 14, true);
+  record.segments.forEach(function(s) {
+    var tag = s.isKeyPoint ? '[重点] ' : '';
+    write('[' + fmtTime(s.startMs) + '] ' + s.speaker + '：' + tag + s.text, 10);
+  });
+  doc.save(record.title + '.pdf');
+}
+
+// ============== 导出 Excel ==============
+async function exportExcel(record, minutes) {
+  var wb = new ExcelJS.Workbook();
+  wb.creator = '会议纪要工具';
+  var ws = wb.addWorksheet('待办清单', { views: [{ state: 'frozen', ySplit: 1 }] });
+  ws.columns = [
+    { header: '序号', key: 'id', width: 6 },
+    { header: '任务', key: 'task', width: 50 },
+    { header: '负责人', key: 'owner', width: 14 },
+    { header: '截止时间', key: 'deadline', width: 18 },
+    { header: '状态', key: 'status', width: 12 },
+  ];
+  ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E78' } };
+  minutes.actionItems.forEach(function(a, i) {
+    ws.addRow({ id: i+1, task: a.task, owner: a.owner, deadline: a.deadline || '未定', status: '未开始' });
+  });
+  var ws2 = wb.addWorksheet('决议');
+  ws2.getColumn(1).width = 80;
+  ws2.getCell('A1').value = '决议';
+  ws2.getCell('A1').font = { bold: true };
+  minutes.decisions.forEach(function(d, i) { ws2.getCell('A' + (i+2)).value = (i+1) + '. ' + d; });
+  var ws3 = wb.addWorksheet('原始文稿');
+  ws3.columns = [
+    { header: '时间', key: 'time', width: 12 },
+    { header: '发言人', key: 'speaker', width: 14 },
+    { header: '内容', key: 'text', width: 90 },
+    { header: '重点', key: 'key', width: 8 },
+  ];
+  ws3.getRow(1).font = { bold: true };
+  record.segments.forEach(function(s) {
+    ws3.addRow({ time: fmtTime(s.startMs), speaker: s.speaker, text: s.text, key: s.isKeyPoint ? '★' : '' });
+  });
+  var buf = await wb.xlsx.writeBuffer();
+  downloadBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+    record.title + '_待办清单.xlsx');
+}
+
+// ============== 导出 Markdown ==============
+function exportMarkdown(record, minutes) {
+  var lines = [];
+  lines.push('# ' + record.title);
+  lines.push('');
+  lines.push('> 时间：' + fmtDate(record.startedAt) + ' · 时长：' + fmtTime(record.durationMs));
+  if (record.speakers && record.speakers.length) {
+    lines.push('> 发言人：' + record.speakers.join('、'));
+  }
+  lines.push('');
+  lines.push('---');
+  lines.push('');
+  // 摘要
+  lines.push('## 一、会议摘要');
+  lines.push('');
+  lines.push(minutes.summary || '（无）');
+  lines.push('');
+  // 参会人
+  if (minutes.attendees && minutes.attendees.length) {
+    lines.push('## 二、参会人员');
+    lines.push('');
+    minutes.attendees.forEach(function(a) { lines.push('- ' + a); });
+    lines.push('');
+  }
+  // 议题与结论
+  if (minutes.topics && minutes.topics.length) {
+    lines.push('## 三、议题与结论');
+    lines.push('');
+    minutes.topics.forEach(function(t, i) {
+      lines.push('### ' + (i+1) + '. ' + (t.title || ''));
+      lines.push('');
+      if (t.details) { lines.push(t.details); lines.push(''); }
+    });
+  }
+  // 决议
+  if (minutes.decisions && minutes.decisions.length) {
+    lines.push('## 四、决议清单');
+    lines.push('');
+    minutes.decisions.forEach(function(d) { lines.push('- ' + d); });
+    lines.push('');
+  }
+  // 待办
+  if (minutes.actionItems && minutes.actionItems.length) {
+    lines.push('## 五、待办事项');
+    lines.push('');
+    lines.push('| 序号 | 任务 | 负责人 | 截止时间 |');
+    lines.push('|------|------|--------|----------|');
+    minutes.actionItems.forEach(function(a, i) {
+      lines.push('| ' + (i+1) + ' | ' + escMd(a.task) + ' | ' + escMd(a.owner || '') + ' | ' + (a.deadline || '未定') + ' |');
+    });
+    lines.push('');
+  }
+  // 原始文稿
+  if (record.segments && record.segments.length) {
+    lines.push('## 六、原始文稿');
+    lines.push('');
+    record.segments.forEach(function(s) {
+      var mark = s.isKeyPoint ? ' ★' : '';
+      lines.push('**[' + fmtTime(s.startMs) + '] ' + (s.speaker || '') + mark + '**：' + s.text);
+      lines.push('');
+    });
+  }
+  var md = lines.join('\n');
+  downloadBlob(new Blob([md], { type: 'text/markdown;charset=utf-8' }), record.title + '.md');
+}
+function escMd(s) {
+  return String(s == null ? '' : s).replace(/\|/g, '\\|').replace(/\n/g, ' ');
+}
+
+// ============== Web Speech API Hook ==============
+function useStreamingASR() {
+  var recognitionRef = useRef(null);
+  var shouldRunRef = useRef(false);
+  var startTsRef = useRef(0);
+
+  var bindRecognition = useCallback(function() {
+    var rec = recognitionRef.current;
+    if (!rec) return;
+    rec.onstart = function() { if (!startTsRef.current) startTsRef.current = Date.now(); };
+    rec.onresult = function(e) {
+      var interim = ''; var final = '';
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        var r = e.results[i];
+        if (r.isFinal) final += r[0].transcript;
+        else interim += r[0].transcript;
+      }
+      if (final) {
+        var now = Date.now();
+        var startMs = now - startTsRef.current - 2000;
+        appendFinal(final.trim(), Math.max(0, startMs), now - startTsRef.current);
+      }
+      if (interim) setPartial(interim);
+      else if (final) setPartial('');
+    };
+    rec.onerror = function(e) {
+      console.warn('[ASR] error:', e.error);
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        shouldRunRef.current = false;
+        alert('麦克风权限被拒绝，请在浏览器地址栏允许后重试');
+      }
+    };
+    rec.onend = function() {
+      if (shouldRunRef.current) {
+        try { rec.start(); } catch(e) {}
+      }
+    };
+  }, []);
+
+  var start = useCallback(async function() {
+    var Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Ctor) {
+      alert('当前浏览器不支持语音识别，请使用 Chrome 或 Edge 浏览器');
+      return;
+    }
+    var rec = new Ctor();
+    rec.lang = 'zh-CN'; rec.continuous = true;
+    rec.interimResults = true; rec.maxAlternatives = 1;
+    recognitionRef.current = rec;
+    bindRecognition();
+    shouldRunRef.current = true;
+    startTsRef.current = Date.now();
+    try { rec.start(); } catch(e) {}
+    startRecording();
+  }, [bindRecognition]);
+
+  var pause = useCallback(function() {
+    shouldRunRef.current = false;
+    try { recognitionRef.current.stop(); } catch(e) {}
+    pauseRecording();
+  }, []);
+
+  var resume = useCallback(function() {
+    shouldRunRef.current = true;
+    try { recognitionRef.current.start(); } catch(e) {}
+    resumeRecording();
+  }, []);
+
+  var stop = useCallback(function() {
+    shouldRunRef.current = false;
+    try { recognitionRef.current.stop(); } catch(e) {}
+    endRecording();
+    saveDraft();
+  }, []);
+
+  useEffect(function() {
+    return function() {
+      shouldRunRef.current = false;
+      try { recognitionRef.current.abort(); } catch(e) {}
+    };
+  }, []);
+
+  return { start: start, pause: pause, resume: resume, stop: stop,
+           switchSpeaker: switchSpeaker, markLastKeyPoint: markLastKeyPoint, saveDraft: saveDraft };
+}
+
+// ============== 字幕视图组件 ==============
+function SubtitleView() {
+  var segments = useStore(function(s) { return s.segments; });
+  var partial = useStore(function(s) { return s.partialText; });
+  if (!segments.length && !partial) {
+    return html`<div class="subtitle-view"><div class="subtitle-empty">点击「开始录音」后，识别内容会实时显示在这里</div></div>`;
+  }
+  return html`
+    <div class="subtitle-view">
+      ${segments.map(function(s) {
+        return html`
+          <div key=${s.id} class=${'subtitle-item' + (s.isKeyPoint ? ' key' : '')} onClick=${function() { toggleKeyPoint(s.id); }}>
+            <div class="subtitle-meta">
+              <span class="subtitle-speaker">${s.speaker}</span>
+              <span class="subtitle-time">${fmtTime(s.startMs)}</span>
+              ${s.isKeyPoint ? html`<span class="subtitle-key-tag">★ 重点</span>` : null}
+            </div>
+            <div class="subtitle-text">${s.text}</div>
+          </div>
+        `;
+      })}
+      ${partial ? html`<div class="subtitle-partial">${partial}…</div>` : null}
+    </div>
+  `;
+}
+
+// ============== 录音组件 ==============
+function Recorder(props) {
+  var asr = useStreamingASR();
+  var status = useStore(function(s) { return s.status; });
+  var title = useStore(function(s) { return s.title; });
+  var segmentCount = useStore(function(s) { return s.segments.length; });
+  var keyPointCount = useStore(function(s) { return s.segments.filter(function(x) { return x.isKeyPoint; }).length; });
+  var currentSpeaker = useStore(function(s) { return s.currentSpeaker; });
+  var draftMsg = useState('');
+
+  function handleStop() { asr.stop(); props.onGoToMinutes(); }
+  function handleLoadDraft() {
+    if (loadDraft()) draftMsg[1]('已恢复上次草稿');
+    else draftMsg[1]('没有找到草稿');
+    setTimeout(function() { draftMsg[1](''); }, 3000);
+  }
+
+  var recording = status === 'recording';
+  var paused = status === 'paused';
+
+  return html`
+    <div class="recorder-panel">
+      <div class="recorder-header">
+        <input class="title-input" value=${title}
+          onChange=${function(e) { setTitle(e.target.value); }}
+          placeholder="会议标题" disabled=${status === 'recording'} />
+        <div class="status-badge" data-status=${status}>
+          ${status === 'idle' ? '未开始' : ''}
+          ${status === 'recording' ? '● 录音中' : ''}
+          ${status === 'paused' ? '⏸ 已暂停' : ''}
+          ${status === 'ended' ? '已结束' : ''}
+        </div>
+      </div>
+      <div class="browser-hint">
+        使用 Chrome / Edge 浏览器内置语音识别，免费、无需 API Key、无需安装任何工具
+      </div>
+      <div class="control-bar">
+        ${status === 'idle' ? html`
+          <button class="btn primary" onClick=${asr.start}>开始录音</button>
+          <button class="btn" onClick=${handleLoadDraft}>恢复草稿</button>
+        ` : null}
+        ${recording ? html`
+          <button class="btn warn" onClick=${asr.pause}>暂停</button>
+          <button class="btn" onClick=${asr.switchSpeaker}>切换发言人 → ${currentSpeaker}</button>
+          <button class="btn" onClick=${asr.markLastKeyPoint}>标记上一句为重点</button>
+          <button class="btn" onClick=${asr.saveDraft}>保存草稿</button>
+          <button class="btn danger" onClick=${handleStop}>结束并生成纪要</button>
+        ` : null}
+        ${paused ? html`
+          <button class="btn primary" onClick=${asr.resume}>继续</button>
+          <button class="btn" onClick=${asr.switchSpeaker}>切换发言人 → ${currentSpeaker}</button>
+          <button class="btn" onClick=${asr.saveDraft}>保存草稿</button>
+          <button class="btn danger" onClick=${handleStop}>结束并生成纪要</button>
+        ` : null}
+        ${status === 'ended' ? html`<button class="btn primary" onClick=${props.onGoToMinutes}>查看 / 编辑纪要</button>` : null}
+      </div>
+      ${draftMsg[0] ? html`<div class="draft-msg">${draftMsg[0]}</div>` : null}
+      <div class="recorder-stats">
+        <span>已记录 ${segmentCount} 段</span>
+        <span>重点 ${keyPointCount} 处</span>
+        <span class="billing-hint">阶段1使用浏览器免费ASR，无任何计费</span>
+      </div>
+      <${SubtitleView} />
+    </div>
+  `;
+}
+
+// ============== 纪要表单组件 ==============
+function MinutesForm(props) {
+  var minutes = props.minutes;
+  var onChange = props.onChange;
+
+  function updateAction(i, patch) {
+    var next = minutes.actionItems.map(function(a, idx) { return idx === i ? Object.assign({}, a, patch) : a; });
+    onChange({ actionItems: next });
+  }
+  function updateTopic(i, patch) {
+    var next = minutes.topics.map(function(t, idx) { return idx === i ? Object.assign({}, t, patch) : t; });
+    onChange({ topics: next });
+  }
+
+  return html`
+    <div class="minutes-form">
+      <section>
+        <h3>会议摘要</h3>
+        <textarea rows="4" value=${minutes.summary} onChange=${function(e) { onChange({ summary: e.target.value }); }} />
+      </section>
+      <section>
+        <h3>参会人</h3>
+        <input value=${minutes.attendees.join('、')}
+          onChange=${function(e) { onChange({ attendees: e.target.value.split('、').map(function(s) { return s.trim(); }).filter(Boolean) }); }} />
+      </section>
+      <section>
+        <h3>议题与结论</h3>
+        ${minutes.topics.map(function(t, i) {
+          return html`
+            <div key=${i} class="topic-item">
+              <input value=${t.title} onChange=${function(e) { updateTopic(i, { title: e.target.value }); }} placeholder="议题标题" />
+              <textarea rows="2" value=${t.detail} onChange=${function(e) { updateTopic(i, { detail: e.target.value }); }} placeholder="结论/讨论要点" />
+            </div>
+          `;
+        })}
+      </section>
+      <section>
+        <h3>决议</h3>
+        <textarea rows="3" value=${minutes.decisions.join('\n')}
+          onChange=${function(e) { onChange({ decisions: e.target.value.split('\n').filter(Boolean) }); }} />
+      </section>
+      <section>
+        <h3>待办清单</h3>
+        <table class="action-table">
+          <thead><tr><th>任务</th><th>负责人</th><th>截止时间</th></tr></thead>
+          <tbody>
+            ${minutes.actionItems.map(function(a, i) {
+              return html`
+                <tr key=${i}>
+                  <td><input value=${a.task} onChange=${function(e) { updateAction(i, { task: e.target.value }); }} /></td>
+                  <td><input value=${a.owner} onChange=${function(e) { updateAction(i, { owner: e.target.value }); }} /></td>
+                  <td><input value=${a.deadline || ''} onChange=${function(e) { updateAction(i, { deadline: e.target.value }); }} placeholder="未定" /></td>
+                </tr>
+              `;
+            })}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  `;
+}
+
+// ============== 纪要编辑组件 ==============
+function MinutesEditor() {
+  var segmentCount = useStore(function(s) { return s.segments.length; });
+  var minutes = useStore(function(s) { return s.minutes; });
+  var generating = useStore(function(s) { return s.generating; });
+  var error = useState('');
+  var exporting = useState('');
+  var showKeyDialog = useState(false);
+  var keyInput = useState(getDoubaoKey());
+  var record = toRecord();
+
+  async function handleGenerate() {
+    if (!segmentCount) { error[1]('会议记录为空，请先录音'); return; }
+    if (!getDoubaoKey()) { showKeyDialog[1](true); return; }
+    error[1](''); setGenerating(true);
+    try {
+      var m = await generateMinutes(record);
+      setMinutes(m);
+    } catch(e) { error[1](e.message); }
+    finally { setGenerating(false); }
+  }
+
+  function handleSaveKey() {
+    setDoubaoKey(keyInput[0].trim());
+    showKeyDialog[1](false);
+    handleGenerate();
+  }
+
+  async function handleExport(format) {
+    if (!minutes) { error[1]('请先生成纪要'); return; }
+    error[1](''); exporting[1](format);
+    try {
+      if (format === 'word') await exportWord(record, minutes);
+      else if (format === 'pdf') await exportPdf(record, minutes);
+      else if (format === 'md') exportMarkdown(record, minutes);
+      else await exportExcel(record, minutes);
+    } catch(e) { error[1](e.message); }
+    finally { exporting[1](''); }
+  }
+
+  if (!segmentCount) {
+    return html`<div class="minutes-panel"><div class="empty-hint">暂无会议记录。请先在「实时录音」页开启会议录音。</div></div>`;
+  }
+
+  return html`
+    <div class="minutes-panel">
+      <div class="minutes-header">
+        <h2>${record.title}</h2>
+        <div class="minutes-meta">
+          共 ${segmentCount} 段转写 · 发言人 ${record.speakers.join('、') || '无'}
+          <span class="billing-hint">阶段2单次LLM调用，按token计费</span>
+        </div>
+      </div>
+      <div class="action-bar">
+        <button class="btn primary" onClick=${handleGenerate} disabled=${generating}>
+          ${generating ? 'AI 生成中…' : (minutes ? '重新生成纪要' : '一键生成 AI 纪要')}
+        </button>
+        <button class="btn" onClick=${function() { keyInput[1](getDoubaoKey()); showKeyDialog[1](true); }}>设置豆包 Key</button>
+        ${minutes ? html`
+          <button class="btn" onClick=${function() { handleExport('word'); }} disabled=${!!exporting[0]}>${exporting[0] === 'word' ? '导出中…' : '导出 Word'}</button>
+          <button class="btn" onClick=${function() { handleExport('pdf'); }} disabled=${!!exporting[0]}>${exporting[0] === 'pdf' ? '导出中…' : '导出 PDF'}</button>
+          <button class="btn" onClick=${function() { handleExport('md'); }} disabled=${!!exporting[0]}>${exporting[0] === 'md' ? '导出中…' : '导出 Markdown'}</button>
+          <button class="btn" onClick=${function() { handleExport('excel'); }} disabled=${!!exporting[0]}>${exporting[0] === 'excel' ? '导出中…' : '导出待办清单 Excel'}</button>
+        ` : null}
+      </div>
+      ${error[0] ? html`<div class="error-msg">${error[0]}</div>` : null}
+      ${showKeyDialog[0] ? html`
+        <div class="key-dialog">
+          <div class="key-dialog-content">
+            <h3>配置豆包 API Key</h3>
+            <p class="key-desc">
+              用于调用豆包 Seed 大模型生成会议纪要。<br />
+              在 <a href="https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey" target="_blank" rel="noreferrer">火山方舟控制台</a> 创建 API Key。
+            </p>
+            <input type="password" value=${keyInput[0]}
+              onChange=${function(e) { keyInput[1](e.target.value); }}
+              placeholder="粘贴豆包 API Key"
+              style=${{ width: '100%', padding: '8px', margin: '8px 0' }} />
+            <div style=${{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+              <button class="btn" onClick=${function() { showKeyDialog[1](false); }}>取消</button>
+              <button class="btn primary" onClick=${handleSaveKey}>保存并生成</button>
+            </div>
+            <p class="key-note">
+              Key 仅保存在本机浏览器 localStorage，不会上传。<br />
+              注意：若豆包API阻止浏览器跨域(CORS)，需部署轻量代理。
+            </p>
+          </div>
+        </div>
+      ` : null}
+      ${minutes ? html`<${MinutesForm} minutes=${minutes} onChange=${updateMinutes} />` : null}
+      ${!minutes && !generating ? html`
+        <div class="empty-hint">点击「一键生成 AI 纪要」，由豆包 Seed 大模型基于完整文稿生成结构化纪要（单次调用）。</div>
+      ` : null}
+    </div>
+  `;
+}
+
+// ============== 上传面板组件 ==============
+function UploadPanel(props) {
+  var pasteText = useState('');
+  var msg = useState('');
+
+  function handleImport() {
+    if (!pasteText[0].trim()) { msg[1]('请粘贴转写文本'); return; }
+    var lines = pasteText[0].split('\n').map(function(l) { return l.trim(); }).filter(Boolean);
+    var segments = lines.map(function(line, i) {
+      var m = line.match(/^\[(\d{1,2}):(\d{2})\]\s*([^:：]+)[:：]\s*(.*)$/);
+      if (m) {
+        var min = parseInt(m[1]); var sec = parseInt(m[2]);
+        return {
+          id: 'paste-' + i, speaker: m[3].trim(), text: m[4].trim(),
+          startMs: min * 60000 + sec * 1000, endMs: min * 60000 + sec * 1000,
+          isKeyPoint: false, final: true,
+        };
+      }
+      return {
+        id: 'paste-' + i, speaker: '发言人A', text: line,
+        startMs: i * 5000, endMs: (i + 1) * 5000, isKeyPoint: false, final: true,
+      };
+    });
+    setStore({
+      title: '导入的转写文本', startedAt: Date.now(),
+      segments: segments, status: 'ended', minutes: null,
+    });
+    msg[1]('已导入 ' + lines.length + ' 段文本，可生成AI纪要');
+    setTimeout(props.onGoToMinutes, 800);
+  }
+
+  return html`
+    <div class="upload-panel">
+      <div class="upload-header">
+        <h2>历史录音补充</h2>
+        <p class="upload-desc">纯浏览器模式下提供两种方式处理历史录音：</p>
+      </div>
+      <div class="upload-section">
+        <h3>方式一：粘贴转写文本（推荐，纯浏览器）</h3>
+        <p class="section-desc">
+          如果你已用其他工具（飞书妙记、通义听悟等）得到转写文本，直接粘贴这里，
+          即可调用豆包生成AI纪要。支持格式：<code>[mm:ss] 发言人: 内容</code>
+        </p>
+        <textarea rows="8"
+          placeholder=${'示例:\n[00:12] 张三: 我们讨论一下Q4的营收目标\n[00:35] 李四: 建议从三方面入手...'}
+          value=${pasteText[0]}
+          onChange=${function(e) { pasteText[1](e.target.value); }}
+          style=${{ width: '100%', padding: '8px', fontFamily: 'monospace' }} />
+        <div style=${{ marginTop: '8px' }}>
+          <button class="btn primary" onClick=${handleImport}>导入并生成纪要</button>
+          ${msg[0] ? html`<span class="upload-msg success">${msg[0]}</span>` : null}
+        </div>
+      </div>
+      <div class="upload-section">
+        <h3>方式二：妙记一体化接口（需后端）</h3>
+        <p class="section-desc">
+          直接上传音频文件，由豆包语音妙记自动完成「转写 + 待办 + 总结」，
+          计费 1.8 元/小时(转写) + 0.5 元/小时(纪要)。
+        </p>
+        <div class="backend-hint">
+          此方式需要后端服务（鉴权头、文件公网回拉），<br />
+          纯浏览器模式无法直接调用妙记接口（CORS + 文件回调限制）。
+        </div>
+      </div>
+      <div class="upload-tips">
+        <h4>三种模式对比</h4>
+        <ul>
+          <li><b>实时录音</b>（阶段1）：会议进行中，浏览器免费ASR实时上屏</li>
+          <li><b>粘贴文本</b>（方式一）：已有转写文本，浏览器直连豆包生成纪要</li>
+          <li><b>妙记接口</b>（方式二）：仅有音频文件，需后端处理（1.8+0.5元/小时）</li>
+        </ul>
+      </div>
+    </div>
+  `;
+}
+
+// ============== 主应用 ==============
+function App() {
+  var tab = useState('record');
+  var segmentCount = useStore(function(s) { return s.segments.length; });
+  return html`
+    <div class="app">
+      <header class="app-header">
+        <h1>会议纪要工具</h1>
+        <nav class="tabs">
+          <button class=${tab[0] === 'record' ? 'tab active' : 'tab'} onClick=${function() { tab[1]('record'); }}>
+            实时录音${segmentCount > 0 ? html`<span class="badge">${segmentCount}</span>` : null}
+          </button>
+          <button class=${tab[0] === 'minutes' ? 'tab active' : 'tab'} onClick=${function() { tab[1]('minutes'); }}>AI 纪要</button>
+          <button class=${tab[0] === 'upload' ? 'tab active' : 'tab'} onClick=${function() { tab[1]('upload'); }}>上传录音</button>
+        </nav>
+      </header>
+      <main class="app-main">
+        ${tab[0] === 'record' ? html`<${Recorder} onGoToMinutes=${function() { tab[1]('minutes'); }} />` : null}
+        ${tab[0] === 'minutes' ? html`<${MinutesEditor} />` : null}
+        ${tab[0] === 'upload' ? html`<${UploadPanel} onGoToMinutes=${function() { tab[1]('minutes'); }} />` : null}
+      </main>
+      <footer class="app-footer">
+        <span>纯浏览器方案 · 阶段1: Chrome ASR(免费) · 阶段2: 豆包Seed单次LLM · 阶段3: 粘贴文本/妙记</span>
+      </footer>
+    </div>
+  `;
+}
+
+// ============== 启动 ==============
+if (checkLibs()) {
+  ReactDOM.createRoot(document.getElementById('root')).render(html`<${App} />`);
+  // 隐藏加载提示
+  var loading = document.getElementById('loading');
+  if (loading) loading.style.display = 'none';
+}
+</script>
+</body>
+</html>
